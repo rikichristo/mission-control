@@ -539,7 +539,7 @@ function addLog(text,ctx={}){
   if(ctx.files&&ctx.files.length)e.files=ctx.files.map(f=>({id:f.id,name:f.name,type:f.type}));
   S.log.unshift(e);if(S.log.length>600)S.log.length=600;queue('log',e.id,e,false)}
 function errMsg(e){const m=String(e&&(e.message||e.code)||e);
-  if(/invalid login|invalid credentials/i.test(m))return"That username or password didn't match. Try again.";
+  if(/invalid login|invalid credentials/i.test(m))return"That username or password didn't match. It's the same login as the Driver Hub.";
   if(/email not confirmed/i.test(m))return"Your login is made but not switched on yet. Ask Claude to activate it.";
   if(/already registered|already exists/i.test(m))return"That username is taken. Sign in with it, or pick another.";
   if(/bad_username/.test(m))return"Usernames are 2–30 letters or numbers, no spaces.";
@@ -613,8 +613,10 @@ async function start(){
   if('serviceWorker' in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js').catch(()=>{});
 }
 const MC_DOMAIN='@mc.rikichristo.com';
-const toEmail=u=>{u=String(u||'').trim().toLowerCase();return u.includes('@')?u:u+MC_DOMAIN};
-const userName=()=>session&&session.user&&session.user.email?session.user.email.replace(MC_DOMAIN,''):'';
+// Same as Rodin Hub: type a username, the app adds the email part. "riki" is Riki's existing VCASO account.
+const ALIAS={riki:'riki@rikichristo.com'};
+const toEmail=u=>{u=String(u||'').trim().toLowerCase();return ALIAS[u]||(u.includes('@')?u:u+'@drivers.rikichristo.com')};
+const userName=()=>{const e=session&&session.user&&session.user.email||'';const a=Object.keys(ALIAS).find(k=>ALIAS[k]===e);return a||e.replace('@drivers.rikichristo.com','')};
 async function signIn(user,pw){if(!sb)throw new Error('offline');const {data,error}=await sb.auth.signInWithPassword({email:toEmail(user),password:pw});if(error)throw error;session=data.session;ls.set('mc.local',false);UI.signin=false;scheduleSync(0)}
 async function signUp(user,pw){if(!sb)throw new Error('offline');if(!/^[a-z0-9._-]{2,30}$/.test(String(user).trim().toLowerCase()))throw new Error('bad_username');if(String(pw).length<8)throw new Error('short_pw');
   const {data,error}=await sb.auth.signUp({email:toEmail(user),password:pw});if(error)throw error;
@@ -725,7 +727,7 @@ const byWho=(arr,v)=>v==='all'?arr:v==='none'?arr.filter(j=>!j.assignee||!S.peop
 function banner(){
   if(!session&&!UI.signin)return'<div class="banner">Not signed in, so your jobs are only on this device.<div class="r"><button class="btn sm" data-act="showsignin">Sign in to sync</button></div></div>';
   if(session&&syncErr&&navigator.onLine)return'<div class="banner">'+esc(syncErr)+'<div class="r"><button class="btn sm" data-act="syncnow">Try again</button></div></div>';return''}
-function viewSignin(){return'<div class="signin"><div class="eyebrow">Mission Control</div><h1>Sign in</h1><p>Sign in with your Mission Control username and password.</p>'+
+function viewSignin(){return'<div class="signin"><div class="eyebrow">Mission Control</div><h1>Sign in</h1><p>Same login as the Driver Hub: type your username and password.</p>'+
   '<form data-act="signin" class="sform"><div class="field"><label for="si-user">Username</label><input type="text" id="si-user" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="e.g. riki" required></div>'+
   '<div class="field"><label for="si-pw">Password</label><input type="password" id="si-pw" autocomplete="current-password" required></div>'+
   '<p class="err" id="si-err" hidden></p><button class="btn primary" type="submit" id="si-go">Sign in</button></form>'+
