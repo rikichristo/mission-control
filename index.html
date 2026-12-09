@@ -539,8 +539,12 @@ function addLog(text,ctx={}){
   if(ctx.files&&ctx.files.length)e.files=ctx.files.map(f=>({id:f.id,name:f.name,type:f.type}));
   S.log.unshift(e);if(S.log.length>600)S.log.length=600;queue('log',e.id,e,false)}
 function errMsg(e){const m=String(e&&(e.message||e.code)||e);
-  if(/invalid login|invalid credentials/i.test(m))return"That email and password don't match. Use the same login as your other VCASO apps.";
-  if(/email not confirmed/i.test(m))return"Confirm your email first. There's a link in your inbox.";
+  if(/invalid login|invalid credentials/i.test(m))return"That username or password didn't match. Try again.";
+  if(/email not confirmed/i.test(m))return"Your login is made but not switched on yet. Ask Claude to activate it.";
+  if(/already registered|already exists/i.test(m))return"That username is taken. Sign in with it, or pick another.";
+  if(/bad_username/.test(m))return"Usernames are 2–30 letters or numbers, no spaces.";
+  if(/short_pw|at least|weak/i.test(m))return"Use a password of at least 8 characters.";
+  if(/rate limit/i.test(m))return"Too many tries. Wait a minute and try again.";
   if(/fetch|network|load failed|offline/i.test(m))return"No connection. Mission Control keeps working on this device and syncs when you're back online.";
   if(/jwt|expired|refresh/i.test(m))return"Your sign-in expired. Sign in again to keep syncing.";
   return"Couldn't sync just now. It'll keep trying.";}
@@ -608,7 +612,14 @@ async function start(){
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')scheduleSync(0)});
   if('serviceWorker' in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js').catch(()=>{});
 }
-async function signIn(email,pw){if(!sb)throw new Error('offline');const {data,error}=await sb.auth.signInWithPassword({email,password:pw});if(error)throw error;session=data.session;ls.set('mc.local',false);UI.signin=false;scheduleSync(0)}
+const MC_DOMAIN='@mc.rikichristo.com';
+const toEmail=u=>{u=String(u||'').trim().toLowerCase();return u.includes('@')?u:u+MC_DOMAIN};
+const userName=()=>session&&session.user&&session.user.email?session.user.email.replace(MC_DOMAIN,''):'';
+async function signIn(user,pw){if(!sb)throw new Error('offline');const {data,error}=await sb.auth.signInWithPassword({email:toEmail(user),password:pw});if(error)throw error;session=data.session;ls.set('mc.local',false);UI.signin=false;scheduleSync(0)}
+async function signUp(user,pw){if(!sb)throw new Error('offline');if(!/^[a-z0-9._-]{2,30}$/.test(String(user).trim().toLowerCase()))throw new Error('bad_username');if(String(pw).length<8)throw new Error('short_pw');
+  const {data,error}=await sb.auth.signUp({email:toEmail(user),password:pw});if(error)throw error;
+  if(data.session){session=data.session;ls.set('mc.local',false);UI.signin=false;scheduleSync(0);return'in'}
+  try{await signIn(user,pw);return'in'}catch(e){if(/not confirmed/i.test(String(e.message)))return'pending';throw e}}
 async function signOut(){try{await sb.auth.signOut()}catch(e){}session=null;
   ['mc.data','mc.outbox','mc.upq','mc.since','mc.pulledOnce','mc.local'].forEach(k=>{try{localStorage.removeItem(k)}catch(e){}});
   COLS.forEach(c=>S[c]={});S.log=[];try{indexedDB.deleteDatabase('mc-blobs')}catch(e){}UI.signin=true;render()}
@@ -676,7 +687,7 @@ function renderSide(){const r=route();const all=openJobs(Object.values(S.jobs));
     '<a href="#people" class="'+(r.v==='people'?'on':'')+'" data-act="navclose">'+ICO.ppl+'People</a></nav>'+
     '<div class="sec"><span>Strands</span><button data-act="newnode" data-parent="">+ New strand</button></div>'+
     (Object.keys(S.nodes).length?renderTree('',0):'<p class="muted" style="padding:0 10px;font-size:.85rem">No strands yet.</p>')+
-    '<div class="acct">'+(session?'<span title="'+esc(session.user.email)+'">'+esc(session.user.email)+'</span><div class="pills"><button class="pill" data-act="syncnow">Sync now</button><button class="pill" data-act="signout">Sign out</button></div>':'<span>Not signed in</span><button class="pill" data-act="showsignin">Sign in to sync</button>')+'</div>'}
+    '<div class="acct">'+(session?'<span>Signed in as '+esc(userName())+'</span><div class="pills"><button class="pill" data-act="syncnow">Sync now</button><button class="pill" data-act="signout">Sign out</button></div>':'<span>Not signed in</span><button class="pill" data-act="showsignin">Sign in to sync</button>')+'</div>'}
 
 function dueChip(j){if(!j.due)return'';const d=dayDiff(j.due);
   if(j.status==='done')return'<span class="due">'+fmtDate(j.due)+'</span>';
@@ -714,13 +725,15 @@ const byWho=(arr,v)=>v==='all'?arr:v==='none'?arr.filter(j=>!j.assignee||!S.peop
 function banner(){
   if(!session&&!UI.signin)return'<div class="banner">Not signed in, so your jobs are only on this device.<div class="r"><button class="btn sm" data-act="showsignin">Sign in to sync</button></div></div>';
   if(session&&syncErr&&navigator.onLine)return'<div class="banner">'+esc(syncErr)+'<div class="r"><button class="btn sm" data-act="syncnow">Try again</button></div></div>';return''}
-function viewSignin(){return'<div class="signin"><div class="eyebrow">Mission Control</div><h1>Sign in</h1><p>Use the same email and password as your other VCASO apps. Your jobs sync across all your devices and keep working offline.</p>'+
-  '<form data-act="signin" class="sform"><div class="field"><label for="si-email">Email</label><input type="email" id="si-email" autocomplete="username" required></div>'+
-  '<div class="field"><label for="si-pw">Password</label><input type="password" id="si-pw" autocomplete="current-password" required></div>'+
-  '<p class="err" id="si-err" hidden></p><button class="btn primary" type="submit" id="si-go">Sign in</button></form>'+
+function viewSignin(){const nu=UI.siMode==='new';return'<div class="signin"><div class="eyebrow">Mission Control</div><h1>'+(nu?'Create your login':'Sign in')+'</h1><p>'+(nu?'Pick a username and password. You\'ll use them to sign in on all your devices.':'Sign in with your Mission Control username and password.')+'</p>'+
+  '<form data-act="signin" class="sform"><div class="field"><label for="si-user">Username</label><input type="text" id="si-user" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="e.g. riki" required></div>'+
+  '<div class="field"><label for="si-pw">Password</label><input type="password" id="si-pw" autocomplete="'+(nu?'new-password':'current-password')+'" required></div>'+
+  (nu?'<div class="field"><label for="si-pw2">Password again</label><input type="password" id="si-pw2" autocomplete="new-password" required></div>':'')+
+  '<p class="err" id="si-err" hidden></p><button class="btn primary" type="submit" id="si-go">'+(nu?'Create login':'Sign in')+'</button></form>'+
+  '<button class="link" data-act="simode">'+(nu?'Already have a login? Sign in':'First time? Create your login')+'</button>'+
   '<button class="link" data-act="localonly">Use on this device only for now</button></div>'}
 function renderMain(){const r=route();const m=$('#main');
-  if(UI.signin){if(!$('#si-email'))m.innerHTML=viewSignin();return}
+  if(UI.signin){if(!$('#si-user')||m.dataset.mode!==(UI.siMode||'in')){m.innerHTML=viewSignin();m.dataset.mode=UI.siMode||'in'}return}
   const v={activity:viewActivity,people:viewPeople,mine:viewMine,templates:viewTemplates,files:viewFiles,overview:viewHome}[r.v];
   if(r.v==='strand'&&S.nodes[r.id])m.innerHTML=banner()+viewStrand(r.id);
   else m.innerHTML=banner()+(v?v():viewToday());}
@@ -1032,6 +1045,7 @@ document.addEventListener('click',e=>{const t=e.target.closest('[data-act]');if(
     case'mcancel':closeModal();break;
     case'mclose':if(e.target===t)closeModal();break;
     case'showsignin':UI.signin=true;document.body.classList.remove('navopen');render();break;
+    case'simode':UI.siMode=UI.siMode==='new'?'in':'new';render();break;
     case'localonly':ls.set('mc.local',true);UI.signin=false;seedIfEmpty();render();break;
     case'syncnow':syncErr='';sync();break;
     case'signout':{const n=Object.keys(OB()).length+UPQ().length;confirmBox('Sign out of this device?',(n?n+' change'+(n===1?' has':'s have')+' not synced yet and will be lost. ':'')+'Everything already synced stays in your account; this device\'s copy is cleared.',()=>signOut(),'Sign out');break}
@@ -1039,7 +1053,9 @@ document.addEventListener('click',e=>{const t=e.target.closest('[data-act]');if(
 
 document.addEventListener('submit',e=>{const f=e.target;const a=f.dataset.act;e.preventDefault();const j=UI.job&&S.jobs[UI.job];
   if(a==='signin'){const er=$('#si-err'),go=$('#si-go');er.hidden=true;go.disabled=true;go.textContent='Signing in…';
-    signIn($('#si-email').value.trim(),$('#si-pw').value).then(()=>{m_clear();render()}).catch(x=>{er.textContent=errMsg(x);er.hidden=false;go.disabled=false;go.textContent='Sign in'});return}
+    const nu=UI.siMode==='new';const u=$('#si-user').value.trim(),pw=$('#si-pw').value;const fail=x=>{er.textContent=typeof x==='string'?x:errMsg(x);er.hidden=false;go.disabled=false;go.textContent=nu?'Create login':'Sign in'};
+    if(nu&&pw!==$('#si-pw2').value){fail("The two passwords don't match.");return}
+    (nu?signUp(u,pw):signIn(u,pw)).then(r=>{if(r==='pending'){fail('Login created. It needs switching on before first use: tell Claude, then sign in.');UI.siMode='in';return}m_clear();delete $('#main').dataset.mode;render()}).catch(fail);return}
   if(a==='tadd'){const tt=$('#ta-title').value.trim();if(!tt)return;const nid=$('#ta-node').value;ls.set('strands.tnode',nid);
     const x={id:'j-'+uid(),nodeId:nid,title:tt,status:'todo',assignee:'',due:'',priority:'normal',tags:[],checklist:[],notes:'',rev:'',blockedBy:[],plan:todayStr(),planAt:Date.now(),createdAt:Date.now(),createdBy:S.me||''};
     $('#ta-title').value='';put('jobs',x,'added “'+tt+'” to today\'s list',{nodeId:nid,jobId:x.id})}
