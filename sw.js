@@ -1,6 +1,6 @@
 // Mission Control service worker: keeps the app itself available offline.
 // Bump VERSION when shipping a new build so phones pick it up.
-const VERSION = 'mc-v2';
+const VERSION = 'mc-v3';
 const SHELL = [
   './', './index.html', './manifest.webmanifest', './vendor/supabase.js', './fonts/fonts.css',
   './fonts/michroma.woff2', './fonts/archivo-400.woff2', './fonts/archivo-500.woff2', './fonts/archivo-600.woff2', './fonts/archivo-700.woff2',

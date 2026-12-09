@@ -725,12 +725,10 @@ const byWho=(arr,v)=>v==='all'?arr:v==='none'?arr.filter(j=>!j.assignee||!S.peop
 function banner(){
   if(!session&&!UI.signin)return'<div class="banner">Not signed in, so your jobs are only on this device.<div class="r"><button class="btn sm" data-act="showsignin">Sign in to sync</button></div></div>';
   if(session&&syncErr&&navigator.onLine)return'<div class="banner">'+esc(syncErr)+'<div class="r"><button class="btn sm" data-act="syncnow">Try again</button></div></div>';return''}
-function viewSignin(){const nu=UI.siMode==='new';return'<div class="signin"><div class="eyebrow">Mission Control</div><h1>'+(nu?'Create your login':'Sign in')+'</h1><p>'+(nu?'Pick a username and password. You\'ll use them to sign in on all your devices.':'Sign in with your Mission Control username and password.')+'</p>'+
+function viewSignin(){return'<div class="signin"><div class="eyebrow">Mission Control</div><h1>Sign in</h1><p>Sign in with your Mission Control username and password.</p>'+
   '<form data-act="signin" class="sform"><div class="field"><label for="si-user">Username</label><input type="text" id="si-user" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="e.g. riki" required></div>'+
-  '<div class="field"><label for="si-pw">Password</label><input type="password" id="si-pw" autocomplete="'+(nu?'new-password':'current-password')+'" required></div>'+
-  (nu?'<div class="field"><label for="si-pw2">Password again</label><input type="password" id="si-pw2" autocomplete="new-password" required></div>':'')+
-  '<p class="err" id="si-err" hidden></p><button class="btn primary" type="submit" id="si-go">'+(nu?'Create login':'Sign in')+'</button></form>'+
-  '<button class="link" data-act="simode">'+(nu?'Already have a login? Sign in':'First time? Create your login')+'</button>'+
+  '<div class="field"><label for="si-pw">Password</label><input type="password" id="si-pw" autocomplete="current-password" required></div>'+
+  '<p class="err" id="si-err" hidden></p><button class="btn primary" type="submit" id="si-go">Sign in</button></form>'+
   '<button class="link" data-act="localonly">Use on this device only for now</button></div>'}
 function renderMain(){const r=route();const m=$('#main');
   if(UI.signin){if(!$('#si-user')||m.dataset.mode!==(UI.siMode||'in')){m.innerHTML=viewSignin();m.dataset.mode=UI.siMode||'in'}return}
