@@ -570,6 +570,7 @@ const SEED_TPL=[
 let syncT=null;function scheduleSync(ms){clearTimeout(syncT);syncT=setTimeout(sync,ms||0)}
 async function sync(){
   setSync();if(!sb||!session||!navigator.onLine||syncing)return;syncing=true;setSync();
+  const errBefore=syncErr;let gotAny=0,seeded=false;
   try{
     // 1. push queued writes
     const ob=OB();const rows=Object.values(ob);
@@ -589,11 +590,11 @@ async function sync(){
         else if(r.deleted)delete S[r.col][r.id];
         else{const cur=S[r.col][r.id];if(!cur||(cur.updatedAt||0)<=r.updated_at)S[r.col][r.id]={...r.data,id:r.id}}});
       ls.set('mc.since',since);if(data.length<1000)break}
-    if(got){S.log.sort((a,b)=>b.at-a.at);if(S.log.length>600)S.log.length=600;cacheSave()}
-    if(!ls.get('mc.pulledOnce')){ls.set('mc.pulledOnce',true);seedIfEmpty()}
+    gotAny=got;if(got){S.log.sort((a,b)=>b.at-a.at);if(S.log.length>600)S.log.length=600;cacheSave()}
+    if(!ls.get('mc.pulledOnce')){ls.set('mc.pulledOnce',true);seeded=!Object.keys(S.nodes).length;seedIfEmpty()}
     syncErr='';
   }catch(e){syncErr=errMsg(e);console.warn('sync',e);if(/jwt|expired/i.test(String(e&&e.message))){session=null}}
-  syncing=false;render();
+  syncing=false;if(gotAny||seeded||errBefore!==syncErr||!session)render();else setSync();
   if(Object.keys(OB()).length&&!syncErr)scheduleSync(1500);
 }
 
@@ -651,14 +652,24 @@ if(dict){dict.onFinal(({text})=>{const el=document.getElementById(UI.mic);if(el&
 const assets=fileStore;
 
 /* ---------------- rendering ---------------- */
+/* drafts: anything typed into an entry box is kept until it's added, through redraws, syncs and restarts */
+const DRAFT_RE=/^(qa-title|qa-who|qa-due|qa-tpl|ta-title|ta-node|cmp-job|cmp-note|ck-new|tag-new)$/;
+let DRAFT=ls.get('mc.drafts')||{};
+const draftKey=id=>id==='cmp-job'||id==='ck-new'||id==='tag-new'?id+':'+(UI.job||''):/^(qa-|cmp-note)/.test(id)?id+':'+(route().id||''):id;
+function saveDraft(t){if(!t||!t.id||!DRAFT_RE.test(t.id))return;const k=draftKey(t.id);if(t.value)DRAFT[k]=t.value;else delete DRAFT[k];ls.set('mc.drafts',DRAFT)}
+function clearDraft(...ids){ids.forEach(id=>delete DRAFT[draftKey(id)]);ls.set('mc.drafts',DRAFT)}
+document.addEventListener('input',e=>saveDraft(e.target),true);
+document.addEventListener('change',e=>saveDraft(e.target),true);
+function restoreDrafts(){document.querySelectorAll('input[id],textarea[id],select[id]').forEach(el=>{if(!DRAFT_RE.test(el.id))return;const v=DRAFT[draftKey(el.id)];if(v!=null&&el.value!==v&&document.activeElement!==el)el.value=v})}
 function keepFocus(fn){const a=document.activeElement;let st=null;
-  if(a&&a.id&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA'))st={id:a.id,v:a.value,s:a.selectionStart,e:a.selectionEnd};
-  const keep={};document.querySelectorAll('textarea[id^="cmp-"]').forEach(t=>keep[t.id]=t.value);
+  if(a&&a.id&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA'||a.tagName==='SELECT'))st={id:a.id,v:a.value,s:a.selectionStart,e:a.selectionEnd};
+  const keep={};document.querySelectorAll('input[id],textarea[id],select[id]').forEach(t=>{if(DRAFT_RE.test(t.id)&&t.value)keep[t.id]=t.value});
   const sc=document.querySelector('.dbody');const top=sc?sc.scrollTop:0;
   fn();
   Object.entries(keep).forEach(([id,v])=>{const t=document.getElementById(id);if(t&&!t.value)t.value=v});
+  restoreDrafts();
   const sc2=document.querySelector('.dbody');if(sc2&&top)sc2.scrollTop=top;
-  if(st){const b=document.getElementById(st.id);if(b){b.value=st.v;b.focus({preventScroll:true});try{b.setSelectionRange(st.s,st.e)}catch(e){}}}}
+  if(st){const b=document.getElementById(st.id);if(b){b.value=st.v;b.focus({preventScroll:true});try{if(b.setSelectionRange&&st.s!=null)b.setSelectionRange(st.s,st.e)}catch(e){}}}}
 
 let rq=false;function render(){if(rq)return;rq=true;queueMicrotask(()=>{rq=false;keepFocus(()=>{setSync();renderBrand();renderSide();renderMain();renderDrawer()})})}
 
@@ -1030,11 +1041,11 @@ document.addEventListener('click',e=>{const t=e.target.closest('[data-act]');if(
     case'mic':{if(!dict)break;const tid=t.dataset.t;if(UI.listening){dict.stop().catch(()=>{});break}UI.mic=tid;
       dict.start().catch(err=>{const m=String(err&&(err.code||err.message)||err);toast(/not_granted/.test(m)?'Microphone not allowed, so keep typing.':'Couldn’t start the microphone.')});break}
     case'postupd':if(j){const tx=$('#cmp-job');const text=tx.value.trim();const files=(UI.pend['job:'+j.id]||[]).some(p=>p.up)?null:takePend('job:'+j.id);if(!files)break;if(!text&&!files.length)break;
-      tx.value='';const c={id:'c-'+uid(),jobId:j.id,nodeId:j.nodeId,text,files,at:Date.now(),by:S.me||''};
+      clearDraft('cmp-job');tx.value='';const c={id:'c-'+uid(),jobId:j.id,nodeId:j.nodeId,text,files,at:Date.now(),by:S.me||''};
       put('comments',c,(files.length?'attached '+(files.length===1?files[0].name:plural(files.length,'file'))+(text?' with an update':'')+' to':'posted an update on')+' “'+j.title+'”'+(text?': '+text.slice(0,80)+(text.length>80?'…':''):''),{nodeId:j.nodeId,jobId:j.id,files})}break;
     case'delcomment':{const c=S.comments[id];if(!c)break;const x=copy(c);del('comments',id,'deleted an update on “'+(S.jobs[c.jobId]?S.jobs[c.jobId].title:'')+'”',{nodeId:c.nodeId,jobId:c.jobId});toast('Update deleted',()=>put('comments',x));break}
     case'addnote':{const r=route();const tx=$('#cmp-note');const text=tx.value.trim();if((UI.pend['note:'+r.id]||[]).some(p=>p.up))break;const files=takePend('note:'+r.id);if(!text&&!files.length)break;
-      tx.value='';const x={id:'t-'+uid(),nodeId:r.id,text,files,at:Date.now(),by:S.me||''};put('notes',x,files.length?'added a note with '+plural(files.length,'file'):'added a note: '+text.slice(0,80)+(text.length>80?'…':''),{nodeId:r.id,files});break}
+      clearDraft('cmp-note');tx.value='';const x={id:'t-'+uid(),nodeId:r.id,text,files,at:Date.now(),by:S.me||''};put('notes',x,files.length?'added a note with '+plural(files.length,'file'):'added a note: '+text.slice(0,80)+(text.length>80?'…':''),{nodeId:r.id,files});break}
     case'editnote':{const x=S.notes[id];modal('<h3>Edit note</h3><form data-act="mok"><textarea id="m-ta" rows="8">'+esc(x.text)+'</textarea><div class="r" style="margin-top:14px"><button type="button" class="btn ghost" data-act="mcancel">Cancel</button><button class="btn primary" type="submit">Save</button></div></form>',()=>{const v=$('#m-ta').value.trim();if(v&&v!==x.text){x.text=v;put('notes',x,'edited a note',{nodeId:x.nodeId})}closeModal()});break}
     case'delnote':{const x=copy(S.notes[id]);del('notes',id,'deleted a note',{nodeId:x.nodeId});toast('Note deleted',()=>put('notes',x,'restored a note',{nodeId:x.nodeId}));break}
     case'lb':lightbox(t.dataset.fid,t.dataset.name);break;
@@ -1058,11 +1069,11 @@ document.addEventListener('submit',e=>{const f=e.target;const a=f.dataset.act;e.
     (nu?signUp(u,pw):signIn(u,pw)).then(r=>{if(r==='pending'){fail('Login created. It needs switching on before first use: tell Claude, then sign in.');UI.siMode='in';return}m_clear();delete $('#main').dataset.mode;render()}).catch(fail);return}
   if(a==='tadd'){const tt=$('#ta-title').value.trim();if(!tt)return;const nid=$('#ta-node').value;ls.set('strands.tnode',nid);
     const x={id:'j-'+uid(),nodeId:nid,title:tt,status:'todo',assignee:'',due:'',priority:'normal',tags:[],checklist:[],notes:'',rev:'',blockedBy:[],plan:todayStr(),planAt:Date.now(),createdAt:Date.now(),createdBy:S.me||''};
-    $('#ta-title').value='';put('jobs',x,'added “'+tt+'” to today\'s list',{nodeId:nid,jobId:x.id})}
+    clearDraft('ta-title');$('#ta-title').value='';put('jobs',x,'added “'+tt+'” to today\'s list',{nodeId:nid,jobId:x.id})}
   else if(a==='qadd'){const tt=$('#qa-title').value.trim();if(!tt)return;const r=route();const who=$('#qa-who').value;const due=$('#qa-due').value;const tp=S.templates[$('#qa-tpl').value];
     const x={id:'j-'+uid(),nodeId:r.id,title:tt,status:'todo',assignee:who,due,priority:'normal',tags:[],checklist:tp?(tp.items||[]).map(t=>({id:uid(),text:t,done:false})):[],notes:'',rev:'',blockedBy:[],createdAt:Date.now(),createdBy:S.me||''};
-    $('#qa-title').value='';put('jobs',x,'added job “'+tt+'”'+(who&&S.people[who]?' for '+S.people[who].name:'')+(due?' due '+fmtDate(due):'')+(tp?' with the '+tp.name+' checklist':''),{nodeId:r.id,jobId:x.id})}
-  else if(a==='ckadd'&&j){const v=$('#ck-new').value.trim();if(!v)return;$('#ck-new').value='';setJob(j,{checklist:[...(j.checklist||[]),{id:uid(),text:v,done:false}]},'added checklist item “'+v+'” to')}
+    clearDraft('qa-title');$('#qa-title').value='';put('jobs',x,'added job “'+tt+'”'+(who&&S.people[who]?' for '+S.people[who].name:'')+(due?' due '+fmtDate(due):'')+(tp?' with the '+tp.name+' checklist':''),{nodeId:r.id,jobId:x.id})}
+  else if(a==='ckadd'&&j){const v=$('#ck-new').value.trim();if(!v)return;clearDraft('ck-new');$('#ck-new').value='';setJob(j,{checklist:[...(j.checklist||[]),{id:uid(),text:v,done:false}]},'added checklist item “'+v+'” to')}
   else if(a==='mok'){const m=$('#modal');m._ok&&m._ok()}
 });
 document.addEventListener('change',e=>{const t=e.target;const a=t.dataset.act;const j=UI.job&&S.jobs[UI.job];
@@ -1081,7 +1092,7 @@ document.addEventListener('change',e=>{const t=e.target;const a=t.dataset.act;co
 });
 document.addEventListener('keydown',e=>{
   if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();openSearch();return}
-  if(e.key==='Enter'&&e.target.dataset.act==='tagin'){e.preventDefault();const j=S.jobs[UI.job];const v=e.target.value.trim().replace(/,$/,'');if(!v||!j)return;e.target.value='';
+  if(e.key==='Enter'&&e.target.dataset.act==='tagin'){e.preventDefault();const j=S.jobs[UI.job];const v=e.target.value.trim().replace(/,$/,'');if(!v||!j)return;clearDraft('tag-new');e.target.value='';
     if(!(j.tags||[]).includes(v))setJob(j,{tags:[...(j.tags||[]),v]},'added tag '+v+' to')}
   if(e.key==='Enter'&&(e.metaKey||e.ctrlKey)&&e.target.id==='cmp-job'){e.preventDefault();$('[data-act="postupd"]').click()}
   if(e.key==='Escape'){const lb=$('.lbox');if(lb){lb.remove();return}if($('#modal').innerHTML)closeModal();else if(UI.job){UI.job=null;render()}else document.body.classList.remove('navopen')}
